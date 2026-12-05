@@ -1,51 +1,65 @@
 package edu.guc.chat.server;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
-import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+
 
 public class ChatServer {
-	public static final int PORT = 5000;
-	public static void main(String[] args) {
+
+    public static final int PORT = 5000;
+
+    
+    private static final Set<ClientHandler> clients = ConcurrentHashMap.newKeySet();
+
+    
+    private static final AtomicInteger nextId = new AtomicInteger(1);
+
+    public static void main(String[] args) {
+       
+        ExecutorService pool = Executors.newCachedThreadPool();
+
         System.out.println("Server starting on port " + PORT + "...");
-        
         try (ServerSocket serverSocket = new ServerSocket(PORT)) {
-            System.out.println("Waiting for a client...");
+            System.out.println("Waiting for clients...");
+
             
-            try (Socket clientSocket = serverSocket.accept();
-            		
-            	BufferedReader in = new BufferedReader(
-            			new InputStreamReader(clientSocket.getInputStream(), StandardCharsets.UTF_8));
-            		
-            	PrintWriter out = new PrintWriter(
-            			new OutputStreamWriter(clientSocket.getOutputStream(), StandardCharsets.UTF_8), true)) {
-            	
-            
-            	System.out.println("Client connected from " + clientSocket.getInetAddress());
-                out.println("Welcome to the chat server!");   // send to client
-                
-                String line;
-                
-                while ((line = in.readLine()) != null) {
-                    System.out.println("Received: " + line);  // show on server
-                    out.println("Server got: " + line);        // reply to client
-                }
-                System.out.println("Client disconnected.");
-            	
-            }	
+            while (true) {
+                Socket clientSocket = serverSocket.accept();
+                String name = "User-" + nextId.getAndIncrement();
+                pool.execute(new ClientHandler(clientSocket, name));
+            }
+        } catch (IOException e) {
+            System.out.println("Server error: " + e.getMessage()); }
+         finally {
+            pool.shutdown(); }
+        
+    }
+
+
+    static void addClient(ClientHandler client) {
+        clients.add(client); }
+    
+
+    static void removeClient(ClientHandler client) {
+        clients.remove(client); }
+    
+
+    static int clientCount() {
+        return clients.size(); }
+    
+
+   
+    static void broadcast(String message, ClientHandler sender) {
+        for (ClientHandler client : clients) {
+            if (client != sender) {
+                client.send(message); }
         }
-        catch (IOException e) {
-            // A sudden drop (e.g. Wi-Fi lost) or a port already in use ends up here.
-            System.out.println("Server error: " + e.getMessage());
-        }
-        
-        System.out.println("Server stopped.");
-        
-        
-	}
-}
+    }
+}   
+	
