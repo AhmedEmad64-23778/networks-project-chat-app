@@ -13,6 +13,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class ChatServer {
 
     public static final int PORT = 5000;
+    
+ 
+    public static final String HEARTBEAT = "/ping";
+    
+    public static final int HEARTBEAT_INTERVAL_MS = 10000;   
+    
+    public static final int CLIENT_TIMEOUT_MS = 30000;      
 
     
     private static final Set<ClientHandler> clients = ConcurrentHashMap.newKeySet();
