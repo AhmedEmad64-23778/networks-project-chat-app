@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <!-- Makes the page fit a phone screen instead of a zoomed-out desktop page -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d0820">
+  <title>Chat</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Screen 0: pick a username (shown only the first time; the name is then saved) -->
+  <section id="nameScreen" class="screen hidden">
+    <form id="nameForm" class="name-form">
+      <h1>Welcome</h1>
+      <p>Choose a username. Other people will use it to send you messages.</p>
+      <input id="nameInput" placeholder="Your username" autocomplete="off" maxlength="20">
+      <button type="submit">Start chatting</button>
+      <p id="nameError" class="name-error"></p>
+    </form>
+  </section>
+
+  <!-- Screen 1: list of conversations -->
+  <section id="listScreen" class="screen hidden">
+    <header class="list-header">
+      <h1>Chats</h1>
+      <button id="newChatBtn" class="icon-btn" aria-label="New chat">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </header>
+
+    <div class="search">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="searchInput" placeholder="Search conversations..." autocomplete="off">
+    </div>
+
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-filter="all">All</button>
+      <button class="tab" data-filter="unread">Unread</button>
+      <button class="tab" data-filter="groups">Groups</button>
+      <button class="tab" data-filter="favorites">Favorites</button>
+    </nav>
+
+    <ul id="chatList"></ul>
+  </section>
+
+  <!-- Screen 2: one conversation (hidden until a chat is opened) -->
+  <section id="chatScreen" class="screen hidden">
+    <header class="chat-header">
+      <button id="backBtn" class="icon-btn" aria-label="Back">
+        <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <div id="chatAvatar" class="avatar small"></div>
+      <div class="who">
+        <h1 id="chatTitle"></h1>
+        <span id="chatStatus" class="status"></span>
+      </div>
+      <!-- E2E encryption toggle (step 6) -->
+      <button id="lockBtn" class="icon-btn" aria-label="Encryption">
+        <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+      </button>
+    </header>
+
+    <!-- Passphrase panel, opened by the lock button -->
+    <form id="encPanel" class="enc-panel hidden">
+      <p id="encInfo">Both people must type the same passphrase.</p>
+      <div class="enc-row">
+        <input id="passInput" type="password" placeholder="Shared passphrase" autocomplete="off">
+        <button type="submit" id="encBtn">Turn on</button>
+      </div>
+    </form>
+
+    <div id="messages"></div>
+
+    <form id="sendForm">
+      <input id="msgInput" placeholder="Type a message..." autocomplete="off">
+      <button type="submit" class="send-btn" aria-label="Send">
+        <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-7z"/></svg>
+      </button>
+    </form>
+  </section>
+
+  <!-- Connection state banner, updated by setStatus() in app.js -->
+  <div id="connStatus" class="conn connecting">Connecting…</div>
+
+  <script src="app.js"></script>
+</body>
+</html>
