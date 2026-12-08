@@ -1,14 +1,17 @@
 Chat client (Role 3)
+
 The web page the phones open to chat. Plain HTML, CSS and JavaScript, with no build step and no libraries.
 Files
 `index.html`: the screens (log in / create account, chat list, conversation, measurements)
 `style.css`: the look, made for phone screens
 `app.js`: all the logic (connection, sending and receiving, reliability, encryption, measurements)
+
 How to use it
 The server sends this page to the phone. Open the address the server prints, e.g. `http://<laptop IP>:<port>`, on a phone connected to the same Wi-Fi.
 The page connects to the chat server with a WebSocket on port 8080 of the same machine (`ws://<laptop IP>:8080`).
 Create an account (username + password) the first time, then log in.
 Tap + to start a chat with any username.
+
 Features
 Chat list: search, filter tabs (All / Unread / Groups / Favorites), unread badges, last-message preview
 One conversation per user, with message times and ticks: ✓ sent, ✓✓ received by the server
