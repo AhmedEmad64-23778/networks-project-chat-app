@@ -1,7 +1,10 @@
 // Chat client for CSEN 503: UI (step 2), WebSocket (step 3), reliability (step 4).
 
-// My username. Chosen on the name screen the first time, then remembered in localStorage.
+// My username and password, set when I log in.
+// They are kept only for this browser tab (sessionStorage), so the page can log in again
+// by itself after a reconnect. Closing the tab forgets them; the password is never saved to disk.
 let ME = null;
+let myPass = null;
 
 // crypto.randomUUID() only works on localhost/HTTPS. On a phone using http://192.168.x.x
 // it is missing, so we fall back to a random id built by hand.
@@ -232,9 +235,14 @@ function connect() {
   ws = new WebSocket(SERVER_URL);
 
   ws.onopen = () => {
-    // Tell the server who this connection is, so it can deliver messages sent to ME.
-    // (Schema type "login". A password will be added together with registration.)
-    ws.send(JSON.stringify({ type: 'login', id: newId(), from: ME, ts: Date.now() }));
+    // Already logged in (this is a reconnect, or a page reload in the same tab)?
+    // Then log in again, so the server knows who this new connection is.
+    if (ME && myPass) {
+      sendAuth('login', ME, myPass).then((r) => {
+        if (r.ok) requestHistory();               // fetch anything missed while away
+        else if (r.refused) logout(r.reason);     // e.g. the password is no longer valid
+      });
+    }
     setStatus('online');
     backoff = 1000;                                   // connected: reset the wait
     for (const e of outbox) e.lastSent = 0;           // resend ALL unacked now
@@ -250,6 +258,13 @@ function connect() {
       receiveMessage(data);
     } else if (data.type === 'ack') {
       handleAck(data.ackId);
+    } else if ((data.type === 'login' || data.type === 'register')
+               && pendingAuth && data.ackId === pendingAuth.id) {
+      pendingAuth.resolve({ ok: true });                          // logged in / account created
+    } else if (data.type === 'error' && pendingAuth && data.ackId === pendingAuth.id) {
+      pendingAuth.resolve({ ok: false, refused: true, reason: data.body || 'Refused by the server.' });
+    } else if (data.type === 'history') {
+      receiveHistory(data.messages);
     } else if (data.type === 'error') {
       console.warn('server error:', data.body);
     }
@@ -425,14 +440,19 @@ function updateEncUI() {
   msgInput.placeholder = on ? '🔒 Encrypted message...' : 'Type a message...';
 }
 
-// Puts a message into the right conversation's log and refreshes the screen
-function addMessage(m) {
+// Puts a message into the right conversation's log and refreshes the screen.
+// fromHistory = true: an old message from the server's history (not counted as unread).
+function addMessage(m, fromHistory = false) {
   const other = m.from === ME ? m.to : (m.to !== ME ? m.to : m.from); // group msgs go to the group
   if (!chats[other]) {
     chats[other] = [];
     chatInfo[other] = { unread: 0, online: false, favorite: false, group: false };
   }
   chats[other].push(m);
+  if (fromHistory) {
+    chats[other].sort((a, b) => a.ts - b.ts);   // history can arrive out of order
+    return;                                     // receiveHistory() saves and redraws once at the end
+  }
   saveChats();
   if (other === currentChat) renderMessages();
   else { chatInfo[other].unread++; renderChatList(); }
@@ -606,9 +626,135 @@ function load(key) {
 }
 function saveChats() { save('chats', { chats, chatInfo }); }
 
+// =====================================================================
+// ACCOUNTS: register, login and history (schema types "register", "login", "history")
+//
+//   phone -> server  {"type":"register", "id", "from":<username>, "ts", "body":<password>}
+//   phone -> server  {"type":"login",    "id", "from":<username>, "ts", "body":<password>}
+//   server -> phone  {"type":"register" or "login", "ackId":<id of the request>, "ts"}   = success
+//   server -> phone  {"type":"error", "ackId":<id of the request>, "body":<reason>}       = refused
+//
+//   phone -> server  {"type":"history", "id", "from":<username>, "ts"}
+//   server -> phone  {"type":"history", "ackId", "ts", "messages":[ msg, msg, ... ]}
+//
+//   NOTE: these fields are a proposal. Member 2 (protocol) should confirm them.
+// =====================================================================
+const AUTH_TIMEOUT_MS = 5000;   // give up waiting for the server's answer after 5 s
+let pendingAuth = null;         // the register/login request waiting for an answer
+let authMode = 'login';         // 'login' or 'register', switched by the link under the button
+
+// Sends a register or login request and waits for the answer.
+// Resolves to { ok: true } or { ok: false, refused: true/false, reason }.
+function sendAuth(type, name, pass) {
+  return new Promise((resolve) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      resolve({ ok: false, refused: false, reason: 'Not connected to the server yet. Try again in a moment.' });
+      return;
+    }
+    const id = newId();
+    const timer = setTimeout(() => {
+      if (pendingAuth && pendingAuth.id === id) {
+        pendingAuth = null;
+        resolve({ ok: false, refused: false, reason: 'No answer from the server.' });
+      }
+    }, AUTH_TIMEOUT_MS);
+    pendingAuth = { id, resolve: (r) => { clearTimeout(timer); pendingAuth = null; resolve(r); } };
+    ws.send(JSON.stringify({ type, id, from: name, ts: Date.now(), body: pass }));
+  });
+}
+
+// Asks the server for the messages it has stored for me
+function requestHistory() {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'history', id: newId(), from: ME, ts: Date.now() }));
+  }
+}
+
+// Adds history messages that aren't already on this phone (dedup by id)
+function receiveHistory(list) {
+  if (!Array.isArray(list)) return;
+  receiveChain = receiveChain.then(async () => {
+    for (const m of list) {
+      if (!m || m.type !== 'msg' || !m.id || isDuplicate(m.id)) continue;
+      if (m.from === ME && m.to === ME) continue;          // skip old measurement messages
+      if (m.enc) {
+        try { m.body = await decryptText(m.body); }
+        catch { m.body = '🔒 Encrypted message (wrong or missing passphrase)'; m.broken = true; }
+      }
+      if (m.from === ME) m.delivered = true;               // the server has it, so it was delivered
+      addMessage(m, true);
+    }
+    saveChats();
+    renderChatList();
+    if (currentChat) renderMessages();
+  }).catch(console.error);
+}
+
+// Switch between "Log in" and "Create account"
+function setAuthMode(mode) {
+  authMode = mode;
+  const reg = mode === 'register';
+  $('authTitle').textContent = reg ? 'Create account' : 'Log in';
+  $('authHint').textContent = reg
+    ? 'Choose a username and a password. Other people will use your username to message you.'
+    : 'Log in with your username and password.';
+  $('authBtn').textContent = reg ? 'Create account' : 'Log in';
+  $('authSwitchText').textContent = reg ? 'Already have an account?' : 'No account yet?';
+  $('authSwitch').textContent = reg ? 'Log in' : 'Create one';
+  $('authPass').autocomplete = reg ? 'new-password' : 'current-password';
+  $('authError').textContent = '';
+}
+
+$('authSwitch').onclick = (e) => {
+  e.preventDefault();
+  setAuthMode(authMode === 'login' ? 'register' : 'login');
+};
+
+$('authForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('authName').value.trim();
+  const pass = $('authPass').value;
+  if (!/^[A-Za-z0-9_-]{2,20}$/.test(name)) {
+    $('authError').textContent = 'Username: 2 to 20 letters, digits, - or _ (no spaces).';
+    return;
+  }
+  if (pass.length < 4) {
+    $('authError').textContent = 'Password: at least 4 characters.';
+    return;
+  }
+  $('authBtn').disabled = true;
+  $('authError').textContent = 'Please wait...';
+  const r = await sendAuth(authMode, name, pass);
+  $('authBtn').disabled = false;
+  if (!r.ok) {
+    $('authError').textContent = r.reason;
+    return;
+  }
+  ME = name;
+  myPass = pass;
+  try {
+    sessionStorage.setItem('myName', ME);
+    sessionStorage.setItem('myPass', myPass);
+  } catch {}
+  $('authPass').value = '';
+  enterApp();
+  requestHistory();
+};
+
+// Log out: forget the login for this tab and start again from the login screen
+function logout(reason) {
+  try {
+    sessionStorage.removeItem('myName');
+    sessionStorage.removeItem('myPass');
+    if (reason) sessionStorage.setItem('logoutReason', reason);
+  } catch {}
+  location.reload();   // a fresh page, so nothing from this user stays in memory
+}
+$('logoutBtn').onclick = () => logout();
+
 // --- Start-up ---
-// Runs once the username is known: restore this user's data, show the chat list, connect.
-function start() {
+// Runs once logged in: restore this user's data from the phone and show the chat list.
+function enterApp() {
   outbox = load('outbox') || [];
   statsResults = load('stats') || [];
   const stored = load('chats');
@@ -616,29 +762,28 @@ function start() {
     Object.assign(chats, stored.chats);
     Object.assign(chatInfo, stored.chatInfo);
   }
-  $('nameScreen').classList.add('hidden');
+  $('authScreen').classList.add('hidden');
   listScreen.classList.remove('hidden');
   renderChatList();
-  connect();
+  flushOutbox();
 }
 
-// Username screen: only shown when no name has been saved yet
-$('nameForm').onsubmit = (e) => {
-  e.preventDefault();
-  const name = $('nameInput').value.trim();
-  if (!/^[A-Za-z0-9_-]{2,20}$/.test(name)) {
-    $('nameError').textContent = 'Use 2 to 20 letters, digits, - or _ (no spaces).';
-    return;
-  }
-  ME = name;
-  try { localStorage.setItem('myName', ME); } catch {}
-  start();
-};
+connect();   // connect right away; the login request is sent over this connection
 
-ME = (() => { try { return localStorage.getItem('myName'); } catch { return null; } })();
-if (ME) {
-  start();
+try {
+  ME = sessionStorage.getItem('myName');
+  myPass = sessionStorage.getItem('myPass');
+} catch {}
+
+if (ME && myPass) {
+  enterApp();          // already logged in in this tab: ws.onopen logs in again automatically
 } else {
-  $('nameScreen').classList.remove('hidden');
-  $('nameInput').focus();
+  ME = null;
+  myPass = null;
+  setAuthMode('login');
+  $('authScreen').classList.remove('hidden');
+  let reason = null;
+  try { reason = sessionStorage.getItem('logoutReason'); sessionStorage.removeItem('logoutReason'); } catch {}
+  if (reason) $('authError').textContent = reason;
+  $('authName').focus();
 }

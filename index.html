@@ -9,14 +9,16 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Screen 0: pick a username (shown only the first time; the name is then saved) -->
-  <section id="nameScreen" class="screen hidden">
-    <form id="nameForm" class="name-form">
-      <h1>Welcome</h1>
-      <p>Choose a username. Other people will use it to send you messages.</p>
-      <input id="nameInput" placeholder="Your username" autocomplete="off" maxlength="20">
-      <button type="submit">Start chatting</button>
-      <p id="nameError" class="name-error"></p>
+  <!-- Screen 0: log in / create an account -->
+  <section id="authScreen" class="screen hidden">
+    <form id="authForm" class="name-form">
+      <h1 id="authTitle">Log in</h1>
+      <p id="authHint">Log in with your username and password.</p>
+      <input id="authName" placeholder="Username" autocomplete="username" maxlength="20">
+      <input id="authPass" type="password" placeholder="Password" autocomplete="current-password">
+      <button type="submit" id="authBtn">Log in</button>
+      <p id="authError" class="name-error"></p>
+      <p class="auth-switch"><span id="authSwitchText">No account yet?</span> <a href="#" id="authSwitch">Create one</a></p>
     </form>
   </section>
 
@@ -30,6 +32,9 @@
         </button>
         <button id="newChatBtn" class="icon-btn" aria-label="New chat">
           <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button id="logoutBtn" class="icon-btn" aria-label="Log out">
+          <svg viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg>
         </button>
       </div>
     </header>

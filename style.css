@@ -180,7 +180,10 @@ svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width:
   padding: 12px; border: none; border-radius: 24px; font-size: 1rem; color: #fff; cursor: pointer;
   background: linear-gradient(135deg, var(--accent), var(--accent2)); box-shadow: var(--glow);
 }
-.name-error { color: #f87171; min-height: 1em; }
+.name-form .name-error { color: #f87171; min-height: 1em; }
+.name-form button:disabled { opacity: .5; cursor: default; }
+.auth-switch { text-align: center; }
+.auth-switch a { color: var(--accent); }
 
 /* Two buttons side by side in the chat list header */
 .header-actions { display: flex; gap: 8px; }
