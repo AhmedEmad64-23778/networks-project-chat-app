@@ -24,9 +24,14 @@
   <section id="listScreen" class="screen hidden">
     <header class="list-header">
       <h1>Chats</h1>
-      <button id="newChatBtn" class="icon-btn" aria-label="New chat">
-        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
-      </button>
+      <div class="header-actions">
+        <button id="statsBtn" class="icon-btn" aria-label="Measurements">
+          <svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>
+        </button>
+        <button id="newChatBtn" class="icon-btn" aria-label="New chat">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
     </header>
 
     <div class="search">
@@ -78,6 +83,57 @@
         <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-7z"/></svg>
       </button>
     </form>
+  </section>
+
+  <!-- Screen 3: measurements (latency near vs far, encrypted vs not) -->
+  <section id="statsScreen" class="screen hidden">
+    <header class="chat-header">
+      <button id="statsBackBtn" class="icon-btn" aria-label="Back">
+        <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <div class="who">
+        <h1>Measurements</h1>
+        <span class="status" style="color: var(--muted)">Message round trip: phone → server → phone</span>
+      </div>
+    </header>
+
+    <div class="stats-body">
+      <form id="statsForm" class="stats-form">
+        <label>Where is this phone?
+          <input id="statsPlace" list="statsPlaces" placeholder="e.g. Near router" autocomplete="off">
+          <datalist id="statsPlaces">
+            <option value="Near router">
+            <option value="Far from router">
+          </datalist>
+        </label>
+        <label>Messages to send
+          <select id="statsCount">
+            <option>10</option>
+            <option selected>20</option>
+            <option>50</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="statsEnc"> Encrypt the test messages</label>
+        <input id="statsPass" type="password" class="hidden" placeholder="Test passphrase (any 4+ characters)" autocomplete="off">
+        <button type="submit" id="statsRun">Run test</button>
+        <p id="statsProgress" class="stats-note"></p>
+      </form>
+
+      <h2>Results</h2>
+      <div class="stats-table-wrap">
+        <table id="statsTable">
+          <thead>
+            <tr><th>When</th><th>Where</th><th>Enc</th><th>Avg</th><th>Median</th><th>Min</th><th>Max</th><th>Lost</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="stats-note">Times are in milliseconds (ms), from sending a test message to getting it back from the server. Encrypted rows include the time to encrypt and decrypt.</p>
+      <div class="stats-actions">
+        <button id="statsCsv" type="button">Download CSV</button>
+        <button id="statsClear" type="button">Clear results</button>
+      </div>
+    </div>
   </section>
 
   <!-- Connection state banner, updated by setStatus() in app.js -->
