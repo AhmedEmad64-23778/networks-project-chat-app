@@ -9,13 +9,17 @@ import edu.guc.chat.storage.StoredMessage;
 import edu.guc.chat.storage.UserStore;
 import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;
+import org.java_websocket.server.DefaultSSLWebSocketServerFactory;
 import org.java_websocket.server.WebSocketServer;
+
+import javax.net.ssl.SSLContext;
 
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
+import java.nio.file.Paths;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -35,6 +39,8 @@ public class WebChatServer extends WebSocketServer {
     public static final int REPORT_EVERY_S = 5;
     public static final Set<String> GROUPS = Set.of("Team CSEN503");
     public static final String DB_FILE = "chat.db";
+    public static final int PAGE_PORT = 8443;
+    public static final String WEB_FOLDER = "../client";
 
     private final DedupStore dedup = new DedupStore(DEDUP_KEEP_MS);
 
@@ -45,6 +51,13 @@ public class WebChatServer extends WebSocketServer {
     private final Metrics metrics = new Metrics();
     private final Map<String, Long> sentAt = new ConcurrentHashMap<>();
 
+    private boolean secure = false;
+
+    public void useTls(SSLContext ssl) {
+        setWebSocketFactory(new DefaultSSLWebSocketServerFactory(ssl));
+        secure = true;
+    }
+    
     public WebChatServer(int port, String dbFile) throws SQLException {
         super(new InetSocketAddress(port));
         store = new SqliteMessageStore(dbFile);
@@ -53,15 +66,25 @@ public class WebChatServer extends WebSocketServer {
         setReuseAddr(true);
     }
 
-    public static void main(String[] args) throws SQLException {
+    public static void main(String[] args) throws Exception {
         String dbFile = args.length > 0 ? args[0] : DB_FILE;
-        new WebChatServer(WS_PORT, dbFile).start();
+        boolean https = args.length > 1 && args[1].equalsIgnoreCase("https");
+
+        WebChatServer server = new WebChatServer(WS_PORT, dbFile);
+        SSLContext ssl = https ? Certificates.load() : null;
+        if (ssl != null) server.useTls(ssl);
+        server.start();
+
+        WebPageServer.start(PAGE_PORT, Paths.get(WEB_FOLDER), ssl);
+        System.out.println("Chat page on port " + PAGE_PORT + (https ? " (HTTPS)" : " (HTTP)") + ". Phones open:");
+        for (String ip : localAddresses()) {
+            System.out.println("  " + (https ? "https" : "http") + "://" + ip + ":" + PAGE_PORT);
+        }
     }
 
     
     public void onStart() {
-        System.out.println("WebSocket chat server started on port " + getPort() + ". Phones connect to:");
-        printAddresses(getPort());
+        System.out.println("WebSocket chat server started on port " + getPort() + (secure ? " (wss, encrypted)" : " (ws)"));
 
         ScheduledExecutorService board = Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "metrics-board");
@@ -254,18 +277,20 @@ public class WebChatServer extends WebSocketServer {
         }
     }
 
-    static void printAddresses(int port) {
+    static List<String> localAddresses() {
+        List<String> ips = new ArrayList<>();
         try {
             for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 if (!ni.isUp() || ni.isLoopback()) continue;
                 for (InetAddress a : Collections.list(ni.getInetAddresses())) {
-                    if (a instanceof Inet4Address) {
-                        System.out.println("  ws://" + a.getHostAddress() + ":" + port + "   (" + ni.getDisplayName() + ")");
-                    }
+                    if (a instanceof Inet4Address) ips.add(a.getHostAddress());
                 }
             }
         } catch (SocketException e) {
             System.out.println("  (could not list addresses: " + e.getMessage() + ")");
         }
+        return ips;
     }
+    
+    
 }
