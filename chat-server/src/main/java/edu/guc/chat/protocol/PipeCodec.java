@@ -1,5 +1,8 @@
 package edu.guc.chat.protocol;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Protocol 2: TYPE|ID|FROM|TO|TS|ENC|ACKID|BODY
  *
@@ -40,6 +43,18 @@ public class PipeCodec implements MessageCodec {
         return m;
     }
 
+    /**
+     * History reply: Y||||TS||ACKID|BODY, where BODY is the stored messages as pipe frames,
+     * one per line. The escaping turns those new lines and pipes into \n and \p, so the whole
+     * list still fits in one field.
+     */
+    @Override
+    public String encodeHistory(String ackId, long ts, List<Message> messages) {
+        List<String> frames = new ArrayList<>();
+        for (Message m : messages) frames.add(encode(m));
+        return encode(new Message(Message.HISTORY, "", "", "", ts, String.join("\n", frames), false, ackId));
+    }
+
     /** Backslash must be replaced first, otherwise it would escape the escapes added after it. */
     static String escape(String s) {
         return s.replace("\\", "\\\\").replace("|", "\\p").replace("\n", "\\n").replace("\r", "\\r");
@@ -72,6 +87,9 @@ public class PipeCodec implements MessageCodec {
             case Message.ACK -> "A";
             case Message.HELLO -> "H";
             case Message.ERROR -> "E";
+            case Message.REGISTER -> "R";
+            case Message.LOGIN -> "L";
+            case Message.HISTORY -> "Y";
             default -> escape(type); // types added later are written in full
         };
     }
@@ -82,6 +100,9 @@ public class PipeCodec implements MessageCodec {
             case "A" -> Message.ACK;
             case "H" -> Message.HELLO;
             case "E" -> Message.ERROR;
+            case "R" -> Message.REGISTER;
+            case "L" -> Message.LOGIN;
+            case "Y" -> Message.HISTORY;
             default -> unescape(code);
         };
     }

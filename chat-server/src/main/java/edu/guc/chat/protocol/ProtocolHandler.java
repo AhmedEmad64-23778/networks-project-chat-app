@@ -1,7 +1,7 @@
 package edu.guc.chat.protocol;
 
 /**
- * Applies the protocol rules to one connection: hello, ack, dedup, errors.
+ * Applies the protocol rules to one connection: hello, register/login, history, ack, dedup, errors.
  * The server core creates one per WebSocket and gives it every frame that arrives.
  */
 public class ProtocolHandler {
@@ -37,6 +37,8 @@ public class ProtocolHandler {
                 case Message.HELLO -> handleHello(m);
                 case Message.MSG -> handleMsg(m);
                 case Message.ACK -> handleAck(m);
+                case Message.REGISTER, Message.LOGIN -> handleAuth(m);
+                case Message.HISTORY -> handleHistory(m);
                 default -> send(Message.error("unknown type"));
             }
         } catch (CodecException e) {
@@ -53,9 +55,35 @@ public class ProtocolHandler {
         codecChosen = true;
     }
 
-    private void handleHello(Message m) {
+    private void handleHello(Message m) throws CodecException {
+        // A name with an account is protected by its password: the phone must log in instead.
+        if (server.hasAccount(m.from())) throw new CodecException("log in first");
         username = m.from();
         server.onHello(username);
+    }
+
+    /** register or login. The answer carries ackId = the request's id. Success counts as hello. */
+    private void handleAuth(Message m) {
+        if (m.id().isEmpty()) {             // a reply type sent by a phone: not a request
+            send(Message.error("missing id"));
+            return;
+        }
+        String refused = m.type().equals(Message.REGISTER)
+                ? server.register(m.from(), m.body())
+                : server.login(m.from(), m.body());
+        if (refused != null) {
+            send(Message.error(refused, m.id()));
+            return;
+        }
+        // Answer first, then say hello, so missed messages arrive after the phone knows it is logged in.
+        send(Message.authOk(m.type(), m.id(), System.currentTimeMillis()));
+        username = m.from();
+        server.onHello(username);
+    }
+
+    private void handleHistory(Message m) throws CodecException {
+        checkSender(m);
+        server.sendText(codec.encodeHistory(m.id(), System.currentTimeMillis(), server.history(username)));
     }
 
     private void handleMsg(Message m) throws CodecException {
@@ -79,7 +107,7 @@ public class ProtocolHandler {
     }
 
     private void checkSender(Message m) throws CodecException {
-        if (username == null) throw new CodecException("say hello first");
+        if (username == null) throw new CodecException("log in or say hello first");
         if (!username.equals(m.from())) throw new CodecException("wrong sender");
     }
 }

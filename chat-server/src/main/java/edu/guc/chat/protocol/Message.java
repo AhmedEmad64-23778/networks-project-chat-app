@@ -11,6 +11,9 @@ public record Message(String type, String id, String from, String to,
     public static final String ACK = "ack";
     public static final String HELLO = "hello";
     public static final String ERROR = "error";
+    public static final String REGISTER = "register";
+    public static final String LOGIN = "login";
+    public static final String HISTORY = "history";
 
     /** Replaces null with "" so the rest of the code never has to check for null. */
     public Message {
@@ -44,6 +47,31 @@ public record Message(String type, String id, String from, String to,
         return new Message(ERROR, "", "", "", 0, reason, false, "");
     }
 
+    /** An error that answers one request (register, login, history): ackId = the request's id. */
+    public static Message error(String reason, String ackId) {
+        return new Message(ERROR, "", "", "", 0, reason, false, ackId);
+    }
+
+    /** Phone -> server: create an account (body = password). */
+    public static Message register(String id, String from, long ts, String password) {
+        return new Message(REGISTER, id, from, "", ts, password, false, "");
+    }
+
+    /** Phone -> server: log in (body = password). */
+    public static Message login(String id, String from, long ts, String password) {
+        return new Message(LOGIN, id, from, "", ts, password, false, "");
+    }
+
+    /** Phone -> server: send me my stored messages. */
+    public static Message historyRequest(String id, String from, long ts) {
+        return new Message(HISTORY, id, from, "", ts, "", false, "");
+    }
+
+    /** Server -> phone: register or login worked. type is REGISTER or LOGIN, ackId = the request's id. */
+    public static Message authOk(String type, String ackId, long ts) {
+        return new Message(type, "", "", "", ts, "", false, ackId);
+    }
+
     /** Checks the required fields of each type. Both codecs call this after decoding. */
     void validate() throws CodecException {
         require("type", type);
@@ -51,6 +79,10 @@ public record Message(String type, String id, String from, String to,
             case MSG -> { require("id", id); require("from", from); require("to", to); }
             case ACK -> require("ackId", ackId);
             case HELLO -> require("from", from);
+            case REGISTER, LOGIN, HISTORY -> {
+                // a request needs id and from; a reply from the server only has ackId
+                if (ackId.isEmpty()) { require("id", id); require("from", from); }
+            }
             default -> { }
         }
     }

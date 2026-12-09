@@ -2,10 +2,12 @@ package edu.guc.chat.protocol;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.io.IOException;
+import java.util.List;
 
 /** Protocol 1: every frame is one JSON object. Fields are named, unused fields are left out. */
 public class JsonCodec implements MessageCodec {
@@ -18,6 +20,20 @@ public class JsonCodec implements MessageCodec {
 
     @Override
     public String encode(Message m) {
+        return gson.toJson(toJson(m));
+    }
+
+    /** {"type":"history","ackId":..,"ts":..,"messages":[ msg, msg, ... ]} */
+    @Override
+    public String encodeHistory(String ackId, long ts, List<Message> messages) {
+        JsonObject o = toJson(new Message(Message.HISTORY, "", "", "", ts, "", false, ackId));
+        JsonArray list = new JsonArray();
+        for (Message m : messages) list.add(toJson(m));
+        o.add("messages", list);
+        return gson.toJson(o);
+    }
+
+    private static JsonObject toJson(Message m) {
         JsonObject o = new JsonObject();
         o.addProperty("type", m.type());
         putIfUsed(o, "id", m.id());
@@ -28,7 +44,7 @@ public class JsonCodec implements MessageCodec {
         else putIfUsed(o, "body", m.body());
         if (m.enc()) o.addProperty("enc", true);
         putIfUsed(o, "ackId", m.ackId());
-        return gson.toJson(o);
+        return o;
     }
 
     @Override
