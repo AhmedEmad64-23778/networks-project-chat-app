@@ -15,6 +15,17 @@
       <artifactId>gson</artifactId>
       <version>2.10</version>
     </dependency>
+    <!-- WebSocket server (Student 1) -->
+    <dependency>
+      <groupId>org.java-websocket</groupId>
+      <artifactId>Java-WebSocket</artifactId>
+      <version>1.6.0</version>
+    </dependency>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-nop</artifactId>
+      <version>2.0.16</version>
+    </dependency>
     <!-- SQLite database driver (Student 4: storage) -->
     <dependency>
       <groupId>org.xerial</groupId>
@@ -27,7 +38,7 @@
       <artifactId>jbcrypt</artifactId>
       <version>0.4</version>
     </dependency>
-    <!-- Unit tests (JUnit 4, same as Student 2's tests) -->
+    <!-- Unit tests (JUnit 4) -->
     <dependency>
       <groupId>junit</groupId>
       <artifactId>junit</artifactId>
