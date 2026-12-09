@@ -180,7 +180,7 @@ $('newChatBtn').onclick = () => {
 
 // location.hostname = the laptop's IP when the page is opened from a phone,
 // so the phone connects to the same laptop that served the page.
-const SERVER_URL = `ws://${location.hostname || 'localhost'}:8080`;
+const SERVER_URL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname || 'localhost'}:8080`;
 const RETRY_AFTER_MS = 5000;   // resend a message if no ack within 5 s
 const MAX_BACKOFF_MS = 30000;
 
