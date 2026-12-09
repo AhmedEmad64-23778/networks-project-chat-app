@@ -47,6 +47,8 @@ public class SqliteMessageStore implements MessageStore, AutoCloseable {
         conn = DriverManager.getConnection("jdbc:sqlite:" + path);
         try (Statement st = conn.createStatement()) {
             st.execute("PRAGMA busy_timeout = 5000");
+            st.execute("PRAGMA journal_mode = WAL");
+            st.execute("PRAGMA synchronous = NORMAL");
             st.execute(MESSAGES);
             st.execute(DELIVERIES);
             st.execute("CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender)");
