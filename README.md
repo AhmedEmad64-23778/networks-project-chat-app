@@ -18,6 +18,7 @@ CSEN 503 networks project: local Wi-Fi chat app
 - Order uses `seq`, not the phone's timestamp, because phone clocks differ.
 - `markDelivered` matches on the recipient, so nobody can mark another user's message as delivered.
 - Tests: 10 message-store tests and 8 user-store tests (duplicate id, delivery tracking, order, reopening the file, wrong password, duplicate username, salt).
+- Restart check (tool in the repo, run on the real server): 10 messages saved and acked, server stopped and started again, then the offline user logs in. All 10 messages arrive once and in order, history shows them, and a resent message is acked but not delivered twice.
 
 **Known limits**
 - No rate limiting on login attempts.
