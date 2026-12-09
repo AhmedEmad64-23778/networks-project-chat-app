@@ -186,6 +186,8 @@ const MAX_BACKOFF_MS = 30000;
 
 let ws = null;
 let backoff = 1000;            // wait time before the next reconnect attempt
+let loggedIn = false;          // true once the server accepted login/register on THIS connection
+                               // (before that, the server refuses msg and ack: "log in first")
 
 // --- 1. Offline queue (outbox) ---
 // Every message I send goes in here first, and only leaves when its ack arrives.
@@ -200,7 +202,7 @@ function queueMessage(msg) {
 
 // Send everything in the outbox that hasn't been sent recently
 function flushOutbox() {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return; // offline: keep waiting
+  if (!ws || ws.readyState !== WebSocket.OPEN || !loggedIn) return; // offline or not logged in yet: keep waiting
   const t = Date.now();
   for (const entry of outbox) {
     if (t - entry.lastSent >= RETRY_AFTER_MS) {
@@ -245,8 +247,7 @@ function connect() {
     }
     setStatus('online');
     backoff = 1000;                                   // connected: reset the wait
-    for (const e of outbox) e.lastSent = 0;           // resend ALL unacked now
-    flushOutbox();
+    for (const e of outbox) e.lastSent = 0;           // resend ALL unacked as soon as we're logged in
   };
 
   ws.onmessage = (event) => {
@@ -260,7 +261,9 @@ function connect() {
       handleAck(data.ackId);
     } else if ((data.type === 'login' || data.type === 'register')
                && pendingAuth && data.ackId === pendingAuth.id) {
+      loggedIn = true;
       pendingAuth.resolve({ ok: true });                          // logged in / account created
+      flushOutbox();                                              // now the server accepts our messages
     } else if (data.type === 'error' && pendingAuth && data.ackId === pendingAuth.id) {
       pendingAuth.resolve({ ok: false, refused: true, reason: data.body || 'Refused by the server.' });
     } else if (data.type === 'history') {
@@ -271,6 +274,7 @@ function connect() {
   };
 
   ws.onclose = () => {
+    loggedIn = false;                                 // a new connection must log in again
     setStatus('offline');
     // Try again later, waiting twice as long each time (but never more than 30 s)
     setTimeout(connect, backoff);
@@ -444,10 +448,12 @@ function updateEncUI() {
 // fromHistory = true: an old message from the server's history (not counted as unread).
 function addMessage(m, fromHistory = false) {
   const other = m.from === ME ? m.to : (m.to !== ME ? m.to : m.from); // group msgs go to the group
+  const isGroup = m.from !== ME && m.to !== ME;   // sent by someone else, but not to me: a group
   if (!chats[other]) {
     chats[other] = [];
-    chatInfo[other] = { unread: 0, online: false, favorite: false, group: false };
+    chatInfo[other] = { unread: 0, online: false, favorite: false, group: isGroup };
   }
+  if (isGroup) chatInfo[other].group = true;     // shows under the Groups tab
   chats[other].push(m);
   if (fromHistory) {
     chats[other].sort((a, b) => a.ts - b.ts);   // history can arrive out of order
@@ -509,7 +515,7 @@ $('statsForm').onsubmit = async (e) => {
   const count = Number($('statsCount').value);
   const encrypt = $('statsEnc').checked;
 
-  if (!ws || ws.readyState !== WebSocket.OPEN) {
+  if (!ws || ws.readyState !== WebSocket.OPEN || !loggedIn) {
     progress.textContent = 'Not connected to the server.';
     return;
   }
@@ -637,7 +643,7 @@ function saveChats() { save('chats', { chats, chatInfo }); }
 //   phone -> server  {"type":"history", "id", "from":<username>, "ts"}
 //   server -> phone  {"type":"history", "ackId", "ts", "messages":[ msg, msg, ... ]}
 //
-//   NOTE: these fields are a proposal. Member 2 (protocol) should confirm them.
+//   These messages are part of the team protocol: chat-server/docs/PROTOCOL.md
 // =====================================================================
 const AUTH_TIMEOUT_MS = 5000;   // give up waiting for the server's answer after 5 s
 let pendingAuth = null;         // the register/login request waiting for an answer

@@ -43,7 +43,7 @@ Messages used (protocol 1, JSON over WebSocket)
 success: same `type` with `ackId`; failure: `{"type":"error","ackId","body":<reason>}`
 `history`: request `{"type":"history","id","from","ts"}`; reply `{"type":"history","ackId","ts","messages":[...]}`
 `error`: `{"type":"error","body"}`
-The `register`, `login` and `history` fields are a proposal and need confirming with Role 2.
+The `register`, `login` and `history` messages are part of the team protocol (see `chat-server/docs/PROTOCOL.md`).
 Still to do
 JS client for protocol 2, once Role 2 defines it
 HTTPS so encryption works on phones (needs the server to serve the page over HTTPS)
