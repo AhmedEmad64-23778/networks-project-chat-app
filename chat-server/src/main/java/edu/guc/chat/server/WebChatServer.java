@@ -4,6 +4,9 @@ import edu.guc.chat.protocol.DedupStore;
 import edu.guc.chat.protocol.Message;
 import edu.guc.chat.protocol.ProtocolHandler;
 import edu.guc.chat.protocol.ServerActions;
+import edu.guc.chat.storage.SqliteMessageStore;
+import edu.guc.chat.storage.StoredMessage;
+import edu.guc.chat.storage.UserStore;
 import org.java_websocket.WebSocket;
 import org.java_websocket.handshake.ClientHandshake;
 import org.java_websocket.server.WebSocketServer;
@@ -13,14 +16,10 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,26 +34,28 @@ public class WebChatServer extends WebSocketServer {
     public static final long DEDUP_KEEP_MS = 10 * 60 * 1000;
     public static final int REPORT_EVERY_S = 5;
     public static final Set<String> GROUPS = Set.of("Team CSEN503");
+    public static final String DB_FILE = "chat.db";
 
     private final DedupStore dedup = new DedupStore(DEDUP_KEEP_MS);
 
     private final Map<String, Connection> online = new ConcurrentHashMap<>();
-    private final Map<String, String> accounts = new ConcurrentHashMap<>();
-    private final List<Message> history = Collections.synchronizedList(new ArrayList<>());
-    private final Map<String, Map<String, Message>> unacked = new ConcurrentHashMap<>();
-    
+    private final SqliteMessageStore store;
+    private final UserStore users;
 
     private final Metrics metrics = new Metrics();
     private final Map<String, Long> sentAt = new ConcurrentHashMap<>();
 
-    public WebChatServer(int port) {
+    public WebChatServer(int port, String dbFile) throws SQLException {
         super(new InetSocketAddress(port));
+        store = new SqliteMessageStore(dbFile);
+        users = new UserStore(dbFile);
         setConnectionLostTimeout(CONNECTION_LOST_TIMEOUT_S);
         setReuseAddr(true);
     }
 
-    public static void main(String[] args) {
-        new WebChatServer(WS_PORT).start();
+    public static void main(String[] args) throws SQLException {
+        String dbFile = args.length > 0 ? args[0] : DB_FILE;
+        new WebChatServer(WS_PORT, dbFile).start();
     }
 
     
@@ -101,21 +102,16 @@ public class WebChatServer extends WebSocketServer {
         System.out.println("Error" + (ws == null ? "" : " on " + ws.getRemoteSocketAddress()) + ": " + e);
     }
 
-    private Set<String> recipientsOf(Message m) {
+    private Set<String> recipientsOf(Message m) throws SQLException {
         if (m.to().equals(m.from())) return Set.of(m.from());
         if (!GROUPS.contains(m.to())) return Set.of(m.to());
-        Set<String> members = new HashSet<>(accounts.keySet());
+        Set<String> members = new HashSet<>(users.users());
         members.addAll(online.keySet());
         members.remove(m.from());
         return members;
     }
 
     private void deliver(String user, Message m) {
-        boolean selfTest = m.to().equals(m.from());
-        if (!selfTest) {
-            Map<String, Message> waiting = unacked.computeIfAbsent(user, u -> new LinkedHashMap<>());
-            synchronized (waiting) { waiting.put(m.id(), m); }
-        }
         Connection c = online.get(user);
         if (c != null) sendTo(c, user, m);
     }
@@ -126,22 +122,24 @@ public class WebChatServer extends WebSocketServer {
     }
 
     private int waitingCount() {
-        int total = 0;
-        for (Map<String, Message> waiting : unacked.values()) {
-            synchronized (waiting) { total += waiting.size(); }
-        }
-        return total;
-    }
-    
-
-    private static String hash(String user, String password) {
         try {
-            byte[] d = MessageDigest.getInstance("SHA-256")
-                    .digest((user + ":" + password).getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(d);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
+            Set<String> names = new HashSet<>(users.users());
+            names.addAll(online.keySet());
+            int total = 0;
+            for (String name : names) total += store.undelivered(name).size();
+            return total;
+        } catch (SQLException e) {
+            System.out.println("Could not count waiting messages: " + e.getMessage());
+            return -1;
         }
+    }
+
+    private static StoredMessage toStored(Message m) {
+        return new StoredMessage(m.id(), m.from(), m.to(), m.ts(), m.body(), m.enc());
+    }
+
+    private static Message toMessage(StoredMessage s) {
+        return new Message(Message.MSG, s.id(), s.from(), s.to(), s.ts(), s.body(), s.enc(), "");
     }
 
     private static boolean validName(String name) {
@@ -173,25 +171,37 @@ public class WebChatServer extends WebSocketServer {
             online.put(name, this);
             System.out.println(name + " is online (" + protocol.protocolName() + "). People online: " + online.size());
 
-            Map<String, Message> waiting = unacked.get(name);
-            if (waiting == null) return;
-            List<Message> copy;
-            synchronized (waiting) { copy = new ArrayList<>(waiting.values()); }
-            for (Message m : copy) sendTo(this, name, m);
+            try {
+                for (StoredMessage s : store.undelivered(name)) sendTo(this, name, toMessage(s));
+            } catch (SQLException e) {
+                System.out.println("Could not load the missed messages of " + name + ": " + e.getMessage());
+            }
         }
 
         
         public void onMessage(Message m) {
-        	metrics.messageReceived();
-            history.add(m);
-            System.out.println(m.from() + " -> " + m.to() + ": " + (m.enc() ? "[encrypted]" : m.body()));
-            for (String user : recipientsOf(m)) deliver(user, m);
+            metrics.messageReceived();
+            System.out.println(m.from() + " -> " + m.to() + ": " + (m.enc() ? "[encrypted] " : "") + m.body());
+            if (m.to().equals(m.from())) {
+                deliver(m.from(), m);
+                return;
+            }
+            try {
+                Set<String> recipients = recipientsOf(m);
+                if (!store.save(toStored(m), recipients)) return;
+                for (String user : recipients) deliver(user, m);
+            } catch (SQLException e) {
+                throw new IllegalStateException("could not save the message", e);
+            }
         }
 
         
         public void onReceiverAck(Message ack) {
-            Map<String, Message> waiting = unacked.get(ack.from());
-            if (waiting != null) synchronized (waiting) { waiting.remove(ack.ackId()); }
+            try {
+                store.markDelivered(ack.ackId(), ack.from());
+            } catch (SQLException e) {
+                System.out.println("Could not record the ack of " + ack.from() + ": " + e.getMessage());
+            }
 
             Long sent = sentAt.remove(ack.from() + "|" + ack.ackId());
             if (sent != null) metrics.messageDelivered(System.currentTimeMillis() - sent);
@@ -201,31 +211,46 @@ public class WebChatServer extends WebSocketServer {
         public String register(String name, String password) {
             if (!validName(name)) return "Username: 2 to 20 letters, digits, - or _.";
             if (password.length() < 4) return "Password: at least 4 characters.";
-            if (accounts.putIfAbsent(name, hash(name, password)) != null) return "This username is taken.";
+            try {
+                if (!users.register(name, password)) return "This username is taken.";
+            } catch (IllegalArgumentException e) {
+                return e.getMessage();
+            } catch (SQLException e) {
+                System.out.println("Register failed: " + e.getMessage());
+                return "Server error, try again.";
+            }
             System.out.println("New account: " + name);
             return null;
         }
 
         
         public String login(String name, String password) {
-            String saved = accounts.get(name);
-            return saved != null && saved.equals(hash(name, password)) ? null : "Wrong username or password.";
+            try {
+                return users.login(name, password) ? null : "Wrong username or password.";
+            } catch (SQLException e) {
+                System.out.println("Login failed: " + e.getMessage());
+                return "Server error, try again.";
+            }
         }
 
         
         public boolean hasAccount(String name) {
-            return accounts.containsKey(name);
+            try {
+                return users.exists(name);
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
         }
 
         
         public List<Message> history(String name) {
-            List<Message> mine = new ArrayList<>();
-            synchronized (history) {
-                for (Message m : history) {
-                    if (m.from().equals(name) || m.to().equals(name) || GROUPS.contains(m.to())) mine.add(m);
-                }
+            try {
+                List<Message> mine = new ArrayList<>();
+                for (StoredMessage s : store.history(name)) mine.add(toMessage(s));
+                return mine;
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
             }
-            return mine;
         }
     }
 
