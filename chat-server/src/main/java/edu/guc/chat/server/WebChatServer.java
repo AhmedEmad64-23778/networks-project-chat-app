@@ -25,11 +25,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 public class WebChatServer extends WebSocketServer {
     public static final int WS_PORT = 8080;
     public static final int CONNECTION_LOST_TIMEOUT_S = 30;
     public static final long DEDUP_KEEP_MS = 10 * 60 * 1000;
+    public static final int REPORT_EVERY_S = 5;
     public static final Set<String> GROUPS = Set.of("Team CSEN503");
 
     private final DedupStore dedup = new DedupStore(DEDUP_KEEP_MS);
@@ -38,6 +42,10 @@ public class WebChatServer extends WebSocketServer {
     private final Map<String, String> accounts = new ConcurrentHashMap<>();
     private final List<Message> history = Collections.synchronizedList(new ArrayList<>());
     private final Map<String, Map<String, Message>> unacked = new ConcurrentHashMap<>();
+    
+
+    private final Metrics metrics = new Metrics();
+    private final Map<String, Long> sentAt = new ConcurrentHashMap<>();
 
     public WebChatServer(int port) {
         super(new InetSocketAddress(port));
@@ -49,25 +57,38 @@ public class WebChatServer extends WebSocketServer {
         new WebChatServer(WS_PORT).start();
     }
 
-    @Override
+    
     public void onStart() {
         System.out.println("WebSocket chat server started on port " + getPort() + ". Phones connect to:");
         printAddresses(getPort());
+
+        ScheduledExecutorService board = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "metrics-board");
+            t.setDaemon(true);
+            return t;
+        });
+        board.scheduleAtFixedRate(() -> {
+            try {
+                System.out.println(metrics.report(online.size(), waitingCount()));
+            } catch (RuntimeException e) {
+                System.out.println("Metrics error: " + e);
+            }
+        }, REPORT_EVERY_S, REPORT_EVERY_S, TimeUnit.SECONDS);
     }
 
-    @Override
+    
     public void onOpen(WebSocket ws, ClientHandshake handshake) {
         ws.setAttachment(new Connection(ws));
         System.out.println("New connection from " + ws.getRemoteSocketAddress());
     }
 
-    @Override
+    
     public void onMessage(WebSocket ws, String frame) {
         Connection c = ws.getAttachment();
         if (c != null) c.onFrame(frame);
     }
 
-    @Override
+    
     public void onClose(WebSocket ws, int code, String reason, boolean remote) {
         Connection c = ws.getAttachment();
         if (c != null && c.username != null && online.remove(c.username, c)) {
@@ -75,7 +96,7 @@ public class WebChatServer extends WebSocketServer {
         }
     }
 
-    @Override
+    
     public void onError(WebSocket ws, Exception e) {
         System.out.println("Error" + (ws == null ? "" : " on " + ws.getRemoteSocketAddress()) + ": " + e);
     }
@@ -96,8 +117,22 @@ public class WebChatServer extends WebSocketServer {
             synchronized (waiting) { waiting.put(m.id(), m); }
         }
         Connection c = online.get(user);
-        if (c != null) c.protocol.send(m);
+        if (c != null) sendTo(c, user, m);
     }
+
+    private void sendTo(Connection c, String user, Message m) {
+        sentAt.put(user + "|" + m.id(), System.currentTimeMillis());
+        c.protocol.send(m);
+    }
+
+    private int waitingCount() {
+        int total = 0;
+        for (Map<String, Message> waiting : unacked.values()) {
+            synchronized (waiting) { total += waiting.size(); }
+        }
+        return total;
+    }
+    
 
     private static String hash(String user, String password) {
         try {
@@ -127,12 +162,12 @@ public class WebChatServer extends WebSocketServer {
             protocol.onFrame(frame);
         }
 
-        @Override
+        
         public void sendText(String frame) {
             if (ws.isOpen()) ws.send(frame);
         }
 
-        @Override
+        
         public void onHello(String name) {
             username = name;
             online.put(name, this);
@@ -142,23 +177,27 @@ public class WebChatServer extends WebSocketServer {
             if (waiting == null) return;
             List<Message> copy;
             synchronized (waiting) { copy = new ArrayList<>(waiting.values()); }
-            for (Message m : copy) protocol.send(m);
+            for (Message m : copy) sendTo(this, name, m);
         }
 
-        @Override
+        
         public void onMessage(Message m) {
+        	metrics.messageReceived();
             history.add(m);
             System.out.println(m.from() + " -> " + m.to() + ": " + (m.enc() ? "[encrypted]" : m.body()));
             for (String user : recipientsOf(m)) deliver(user, m);
         }
 
-        @Override
+        
         public void onReceiverAck(Message ack) {
             Map<String, Message> waiting = unacked.get(ack.from());
             if (waiting != null) synchronized (waiting) { waiting.remove(ack.ackId()); }
+
+            Long sent = sentAt.remove(ack.from() + "|" + ack.ackId());
+            if (sent != null) metrics.messageDelivered(System.currentTimeMillis() - sent);
         }
 
-        @Override
+        
         public String register(String name, String password) {
             if (!validName(name)) return "Username: 2 to 20 letters, digits, - or _.";
             if (password.length() < 4) return "Password: at least 4 characters.";
@@ -167,18 +206,18 @@ public class WebChatServer extends WebSocketServer {
             return null;
         }
 
-        @Override
+        
         public String login(String name, String password) {
             String saved = accounts.get(name);
             return saved != null && saved.equals(hash(name, password)) ? null : "Wrong username or password.";
         }
 
-        @Override
+        
         public boolean hasAccount(String name) {
             return accounts.containsKey(name);
         }
 
-        @Override
+        
         public List<Message> history(String name) {
             List<Message> mine = new ArrayList<>();
             synchronized (history) {
