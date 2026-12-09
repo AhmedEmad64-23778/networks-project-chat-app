@@ -105,4 +105,48 @@ public class SqliteMessageStoreTest {
                     store.save(msg("1", "judy", "sara", "survives restart")));
         }
     }
+    @Test
+    public void groupMessageIsTrackedPerMember() throws Exception {
+        try (SqliteMessageStore store = new SqliteMessageStore(":memory:")) {
+            StoredMessage m = msg("g1", "sara", "Team", "hello team");
+            assertTrue(store.save(m, List.of("ali", "judy")));
+
+            assertEquals(1, store.undelivered("ali").size());
+            assertEquals(1, store.undelivered("judy").size());
+            assertEquals(0, store.undelivered("sara").size()); // the sender does not wait for her own message
+
+            store.markDelivered("g1", "ali");
+
+            assertEquals(0, store.undelivered("ali").size());
+            assertEquals("judy has not acked yet", 1, store.undelivered("judy").size());
+            // everyone involved sees it in their history, nobody else does
+            assertEquals(1, store.history("ali").size());
+            assertEquals(1, store.history("judy").size());
+            assertEquals(1, store.history("sara").size());
+            assertEquals(0, store.history("omar").size());
+        }
+    }
+
+    @Test
+    public void aDuplicateSaveDoesNotAddRecipients() throws Exception {
+        try (SqliteMessageStore store = new SqliteMessageStore(":memory:")) {
+            assertTrue(store.save(msg("g1", "sara", "Team", "hi"), List.of("ali")));
+            assertFalse(store.save(msg("g1", "sara", "Team", "hi"), List.of("ali", "judy")));
+            assertEquals(1, store.undelivered("ali").size());
+            assertEquals(0, store.undelivered("judy").size());
+        }
+    }
+
+    @Test
+    public void groupMessagesSurviveRestartPerMember() throws Exception {
+        File db = new File(folder.getRoot(), "chat.db");
+        try (SqliteMessageStore store = new SqliteMessageStore(db.getPath())) {
+            store.save(msg("g1", "sara", "Team", "hi"), List.of("ali", "judy"));
+            store.markDelivered("g1", "ali");
+        }
+        try (SqliteMessageStore store = new SqliteMessageStore(db.getPath())) {
+            assertEquals(0, store.undelivered("ali").size());
+            assertEquals(1, store.undelivered("judy").size());
+        }
+    }
 }

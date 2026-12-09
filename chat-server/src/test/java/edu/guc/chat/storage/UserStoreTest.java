@@ -105,4 +105,13 @@ public class UserStoreTest {
             assertTrue(users.users().isEmpty());
         }
     }
+    @Test
+    public void existsOnlyAfterRegistering() throws Exception {
+        try (UserStore users = new UserStore(dbPath())) {
+            assertFalse(users.exists("sara"));
+            users.register("sara", "secret1");
+            assertTrue(users.exists("sara"));
+            assertFalse(users.exists("Sara")); // names are case sensitive, like the hello name
+        }
+    }
 }

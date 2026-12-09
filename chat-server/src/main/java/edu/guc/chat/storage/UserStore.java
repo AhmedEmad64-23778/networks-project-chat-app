@@ -77,7 +77,16 @@ public class UserStore implements AutoCloseable {
         }
         return BCrypt.checkpw(password, hash);
     }
-
+    /** True if this username has an account. */
+    public synchronized boolean exists(String username) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT 1 FROM users WHERE username = ?")) {
+            ps.setString(1, username);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+    
     /** All usernames, sorted. The page uses this to show who you can chat with. */
     public synchronized List<String> users() throws SQLException {
         List<String> names = new ArrayList<>();

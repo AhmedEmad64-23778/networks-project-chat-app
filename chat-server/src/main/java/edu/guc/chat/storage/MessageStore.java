@@ -1,20 +1,30 @@
 package edu.guc.chat.storage;
 
 import java.sql.SQLException;
+import java.util.Collection;
 import java.util.List;
 
-/** What the server needs from the database layer (agreed with Student 1). */
+/** What the server needs from the database layer. */
 public interface MessageStore {
 
-    /** Saves a message. Returns false if a message with this id already exists. */
-    boolean save(StoredMessage m) throws SQLException;
+    /**
+     * Saves a message and remembers who still has to acknowledge it (one person, or every member of a group).
+     * Returns false if a message with this id was already saved. Then nothing changes.
+     * The message and its recipients are saved together or not at all.
+     */
+    boolean save(StoredMessage m, Collection<String> recipients) throws SQLException;
 
-    /** Marks a message as delivered once the recipient has acknowledged it. */
-    void markDelivered(String id, String recipient) throws SQLException;
+    /** Shortcut for a one-to-one message: the only recipient is m.to(). */
+    default boolean save(StoredMessage m) throws SQLException {
+        return save(m, List.of(m.to()));
+    }
 
-    /** Messages for this user that were not acknowledged yet, in arrival order. */
+    /** The user has acknowledged this message: it no longer needs to be sent to them. */
+    void markDelivered(String id, String user) throws SQLException;
+
+    /** Messages this user has not acknowledged yet, in arrival order. */
     List<StoredMessage> undelivered(String user) throws SQLException;
 
-    /** Full history of this user (sent and received), in arrival order. */
+    /** Every message this user sent or was a recipient of (group messages too), in arrival order. */
     List<StoredMessage> history(String user) throws SQLException;
 }
