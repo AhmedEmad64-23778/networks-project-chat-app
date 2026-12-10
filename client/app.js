@@ -121,18 +121,33 @@ function renderMessages() {
   for (const m of chats[currentChat]) {
     const div = document.createElement('div');
     div.className = 'bubble ' + (m.from === ME ? 'mine' : 'theirs');
-    div.textContent = m.body;
+    // In a group, show who wrote each message (not needed for my own messages)
+    if (chatInfo[currentChat].group && m.from !== ME) {
+      const sender = document.createElement('div');
+      sender.className = 'sender';
+      sender.textContent = m.from;
+      div.appendChild(sender);
+    }
+    div.appendChild(document.createTextNode(m.body));
+    if (m.broken) div.classList.add('broken');
     const meta = document.createElement('div');
     meta.className = 'meta';
-    // My messages get ticks: ✓ = sent, ✓✓ = server acked it
-    if (m.broken) div.classList.add('broken');
-    // 🔒 = was encrypted on the wire. My messages get ticks: ✓ = sent, ✓✓ = acked
-    meta.textContent = (m.enc ? '🔒 ' : '') + formatTime(m.ts) +
-      (m.from === ME ? (m.delivered ? ' ✓✓' : ' ✓') : '');
+    // 🔒 = was encrypted on the wire
+    meta.textContent = (m.enc ? '🔒 ' : '') + formatTime(m.ts);
+    if (m.from === ME) meta.appendChild(makeTicks(m));
     div.appendChild(meta);
     messagesDiv.appendChild(div);
   }
   messagesDiv.scrollTop = messagesDiv.scrollHeight; // jump to newest message
+}
+
+// Ticks on my messages:
+//   🕓 = not sent yet   ✓ = the server saved it   ✓✓ = their phone got it   green ✓✓ = they saw it
+function makeTicks(m) {
+  const t = document.createElement('span');
+  t.className = 'ticks' + (m.read ? ' read' : '');
+  t.textContent = m.read || m.delivered ? ' ✓✓' : m.saved ? ' ✓' : ' 🕓';
+  return t;
 }
 
 function openChat(user) {
@@ -148,6 +163,7 @@ function openChat(user) {
   listScreen.classList.add('hidden');
   chatScreen.classList.remove('hidden');
   renderMessages();
+  sendReadReceipts();
   msgInput.focus();
 }
 
@@ -213,20 +229,44 @@ function flushOutbox() {
   save('outbox', outbox);
 }
 
-// --- 3. Ack: remove from outbox and show ✓✓ ---
-function handleAck(ackId) {
-  outbox = outbox.filter((e) => e.msg.id !== ackId);
-  save('outbox', outbox);
+// --- 3. Acks: update the ticks ---
+// Two kinds of ack reach the sender:
+//   from the server (no "from"):       the server saved my message -> remove it from the outbox, ✓
+//   from the other phone (has "from"):  their phone got it -> ✓✓, or with body "read": they saw it -> green ✓✓
+function handleAck(ack) {
+  const fromServer = !ack.from;
+  if (fromServer) {
+    outbox = outbox.filter((e) => e.msg.id !== ack.ackId);
+    save('outbox', outbox);
+  }
   for (const log of Object.values(chats)) {
-    const m = log.find((x) => x.id === ackId);
-    if (m && !m.delivered) {
-      m.delivered = true;
-      saveChats();
-      if (currentChat) renderMessages();
-      return;
+    const m = log.find((x) => x.id === ack.ackId && x.from === ME);
+    if (!m) continue;
+    if (fromServer) m.saved = true;
+    else {
+      m.saved = m.delivered = true;
+      if (ack.body === 'read') m.read = true;
     }
+    saveChats();
+    if (currentChat) renderMessages();
+    return;
   }
 }
+
+// "Seen": when a chat is open on screen, tell the senders of its messages that I saw them.
+// It is a normal ack with body "read"; the server passes it on to the sender.
+function sendReadReceipts() {
+  if (!currentChat || document.hidden || !ws || ws.readyState !== WebSocket.OPEN || !loggedIn) return;
+  let changed = false;
+  for (const m of chats[currentChat]) {
+    if (m.from === ME || m.readSent) continue;
+    ws.send(JSON.stringify({ type: 'ack', id: newId(), from: ME, to: m.from, ts: Date.now(), ackId: m.id, body: 'read' }));
+    m.readSent = true;
+    changed = true;
+  }
+  if (changed) saveChats();
+}
+document.addEventListener('visibilitychange', sendReadReceipts);   // the app came back to the screen
 
 // Retry timer: anything still unacked after 5 s gets sent again
 setInterval(flushOutbox, 1000);
@@ -258,12 +298,13 @@ function connect() {
     } else if (data.type === 'msg') {
       receiveMessage(data);
     } else if (data.type === 'ack') {
-      handleAck(data.ackId);
+      handleAck(data);
     } else if ((data.type === 'login' || data.type === 'register')
                && pendingAuth && data.ackId === pendingAuth.id) {
       loggedIn = true;
       pendingAuth.resolve({ ok: true });                          // logged in / account created
       flushOutbox();                                              // now the server accepts our messages
+      sendReadReceipts();                                         // and "seen" for the chat on screen
     } else if (data.type === 'error' && pendingAuth && data.ackId === pendingAuth.id) {
       pendingAuth.resolve({ ok: false, refused: true, reason: data.body || 'Refused by the server.' });
     } else if (data.type === 'history') {
@@ -306,8 +347,10 @@ async function handleIncoming(m) {
     try {
       m.body = await decryptText(m.body);
     } catch {
-      // No passphrase, or a different one: AES-GCM refuses to decrypt
-      m.body = '🔒 Encrypted message (wrong or missing passphrase)';
+      // No passphrase, or a different one: AES-GCM refuses to decrypt.
+      // Keep the ciphertext, so it can be decrypted later when the right passphrase is entered.
+      m.cipher = m.body;
+      m.body = LOCKED_TEXT;
       m.broken = true;
     }
   }
@@ -338,7 +381,7 @@ $('sendForm').onsubmit = async (e) => {
   const msg = { type: 'msg', id: newId(), from: ME, to: currentChat, ts: Date.now(), body: text };
 
   // On screen we keep the readable text...
-  addMessage({ ...msg, enc: !!e2eKey, delivered: false });
+  addMessage({ ...msg, enc: !!e2eKey, saved: false, delivered: false });
 
   // ...but what goes into the outbox (and over the network) is the ciphertext
   if (e2eKey) {
@@ -431,7 +474,32 @@ $('encPanel').onsubmit = async (e) => {
   $('passInput').value = '';                     // don't leave it on screen
   updateEncUI();
   $('encPanel').classList.add('hidden');
+  await decryptLocked();                         // messages that arrived before the passphrase
 };
+
+const LOCKED_TEXT = '🔒 Encrypted message (wrong or missing passphrase)';
+
+// Tries the current key on every message that could not be decrypted when it arrived
+async function decryptLocked() {
+  if (!e2eKey) return;
+  let changed = false;
+  for (const log of Object.values(chats)) {
+    for (const m of log) {
+      if (!m.broken || !m.cipher) continue;
+      try {
+        m.body = await decryptText(m.cipher);
+        delete m.cipher;
+        m.broken = false;
+        changed = true;
+      } catch { /* still the wrong passphrase for this one */ }
+    }
+  }
+  if (changed) {
+    saveChats();
+    if (currentChat) renderMessages();
+    renderChatList();
+  }
+}
 
 function updateEncUI() {
   const on = !!e2eKey;
@@ -460,7 +528,7 @@ function addMessage(m, fromHistory = false) {
     return;                                     // receiveHistory() saves and redraws once at the end
   }
   saveChats();
-  if (other === currentChat) renderMessages();
+  if (other === currentChat) { renderMessages(); sendReadReceipts(); }
   else { chatInfo[other].unread++; renderChatList(); }
 }
 
@@ -685,9 +753,9 @@ function receiveHistory(list) {
       if (m.from === ME && m.to === ME) continue;          // skip old measurement messages
       if (m.enc) {
         try { m.body = await decryptText(m.body); }
-        catch { m.body = '🔒 Encrypted message (wrong or missing passphrase)'; m.broken = true; }
+        catch { m.cipher = m.body; m.body = LOCKED_TEXT; m.broken = true; }   // decrypted later
       }
-      if (m.from === ME) m.delivered = true;               // the server has it, so it was delivered
+      if (m.from === ME) m.saved = true;                   // the server has it
       addMessage(m, true);
     }
     saveChats();
