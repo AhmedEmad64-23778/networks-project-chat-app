@@ -34,6 +34,8 @@ public class UserStore implements AutoCloseable {
         conn = DriverManager.getConnection("jdbc:sqlite:" + path);
         try (Statement st = conn.createStatement()) {
             st.execute("PRAGMA busy_timeout = 5000");
+            st.execute("PRAGMA journal_mode = WAL");
+            st.execute("PRAGMA synchronous = NORMAL");
             st.execute("""
                     CREATE TABLE IF NOT EXISTS users (
                       username      TEXT PRIMARY KEY,

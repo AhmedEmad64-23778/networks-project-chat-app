@@ -25,3 +25,8 @@ replay_pid*
 
 *.db
 *.db-journal
+
+restart-check.txt
+
+*.db-wal
+*.db-shm
