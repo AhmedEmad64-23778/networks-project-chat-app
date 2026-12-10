@@ -15,11 +15,23 @@ import com.google.gson.JsonParser;
 
 import edu.guc.chat.server.WebChatServer;
 
+/**
+ * Part 6: console test client for WebChatServer, a stand-in for a phone.
+ * Asks for a name and password, logs in (or registers a new account), then:
+ *   name: message   sends a message (to a user, a group, or to yourself)
+ *   /dup            resends the last message with the same id (duplicate test)
+ *   /bad            sends broken JSON (error test)
+ *   /history        asks for your stored messages
+ *   bye             leaves
+ * The server must run in plain mode (ws).
+ */
 public class WebTestClient extends WebSocketClient {
 
     private final String me;
     private final String password;
+    /** The last chat message sent, for the /dup test. */
     private JsonObject lastMessage;
+    // Login state: the id of the register/login request, the result, the error text, and a latch to wait for the answer.
     private String authId;
     private volatile boolean loggedIn = false;
     private volatile String authError = null;
@@ -37,6 +49,7 @@ public class WebTestClient extends WebSocketClient {
     }
 
     @Override
+    /** Prints what the server sends, and acks every received message like a real phone. */
     public void onMessage(String text) {
         JsonObject msg = JsonParser.parseString(text).getAsJsonObject();
         String type = msg.get("type").getAsString();
@@ -86,6 +99,7 @@ public class WebTestClient extends WebSocketClient {
         System.out.println("Error: " + ex.getMessage());
     }
 
+    /** Sends a register or login request and waits up to 5 s for the answer. */
     private boolean auth(String type) throws InterruptedException {
         authId = UUID.randomUUID().toString();
         authError = null;
@@ -104,6 +118,7 @@ public class WebTestClient extends WebSocketClient {
         return loggedIn;
     }
 
+    /** Tries login first; if the name has no account yet, registers it. */
     private void logIn() throws InterruptedException {
         if (auth("login")) return;
         String loginError = authError;
@@ -115,6 +130,7 @@ public class WebTestClient extends WebSocketClient {
         }
     }
 
+    /** Asks the server for every stored message of this user. */
     private void requestHistory() {
         JsonObject request = new JsonObject();
         request.addProperty("type", "history");
@@ -124,6 +140,7 @@ public class WebTestClient extends WebSocketClient {
         send(request.toString());
     }
 
+    /** Sends one chat message with a new unique id. */
     private void sendChat(String to, String body) {
         JsonObject msg = new JsonObject();
         msg.addProperty("type", "msg");

@@ -1,6 +1,44 @@
 # networks-project-chat-app
 CSEN 503 networks project: local Wi-Fi chat app
 
+## Folders
+
+| Folder | What it is | Role |
+|---|---|---|
+| `chat-server/src/main/java/edu/guc/chat/server` | The servers: TCP chat (Parts 1 to 5), WebSocket chat, live metrics, HTTPS page server | 1 (server) |
+| `chat-server/src/main/java/edu/guc/chat/protocol` | Message format (JSON and PIPE), acks, duplicates, errors | 2 (protocols) |
+| `client/` | The web page people open on their phones | 3 (client) |
+| `chat-server/src/main/java/edu/guc/chat/storage` | Accounts and messages in SQLite | 4 (storage) |
+| `chat-server/src/main/java/edu/guc/chat/client` | Test and load-test clients | 1 and 4 |
+
+## How to run (demo on phones)
+
+1. Open `chat-server` in Eclipse as a Maven project (Java 25). Maven downloads the libraries.
+2. Run `edu.guc.chat.server.WebChatServer` with the program arguments `chat.db https`.
+   - The first time, it creates a self-signed certificate `chat-keystore.p12` (ignored by Git).
+   - If Windows Firewall asks, allow Java on private networks.
+3. The console prints the address to open, for example `https://192.168.1.7:8443`.
+4. On a phone on the same Wi-Fi, open that address. The browser warns about the certificate once: choose Advanced, then Proceed. If the page stays offline, also open `https://<same IP>:8080` once and accept the warning there.
+5. Register, then chat. A second user can use another phone, or `https://localhost:8443` on the laptop.
+
+Without the word `https`, the server runs in plain mode (`http` page and `ws` chat). Phones can still chat, but browsers turn off encryption on plain `http` pages. The load test and the test clients use plain mode.
+
+## Server (Role 1)
+
+**What it does**
+- `WebChatServer` accepts phones over WebSocket on port 8080. Every frame goes to Role 2's `ProtocolHandler`; the server answers its callbacks: who is online, register and login, save and route messages, acks, history.
+- Routing: a message goes to one user, to a group (everyone except the sender), or back to the sender (latency test, not saved).
+- Reliability: a message is saved in the database before the sender gets its ack. A user who was offline gets every message they have not acked yet at the next login.
+- Dead connections: the WebSocket library pings every phone and drops one that is silent for 30 seconds.
+- Live metrics (Part 7): every 5 seconds the console shows users online, messages received (and per second), delivered, waiting, and the average delivery time.
+- HTTPS (Part 9): `WebPageServer` sends Role 3's page on port 8443, and `Certificates` creates and loads the certificate, so in `https` mode the page uses HTTPS and the chat uses `wss://`. Browsers only allow the encryption code (Web Crypto) on HTTPS pages.
+- The first server, `ChatServer` (plain TCP on port 5000, Parts 1 to 5), is kept as the starting point: threads, broadcast, heartbeat and clean disconnects.
+
+**Test clients**
+- `TestClient`: console client for `ChatServer` (TCP).
+- `WebTestClient`: console client for `WebChatServer` (log in, then `name: message`, `/dup`, `/bad`, `/history`).
+- `LoadTest <users> <messages each> <gap ms> [host]`: starts many users at once and prints acks, deliveries, throughput and ack/delivery times. Example: `50 20 100`. Run the server in plain mode with its own database, for example `loadtest.db`.
+
 ## Storage and registration (extra feature 1)
 
 **What it does**

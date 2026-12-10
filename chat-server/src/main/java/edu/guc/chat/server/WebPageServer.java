@@ -15,8 +15,13 @@ import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
 
+/**
+ * Part 9: a small web server that sends Role 3's page (index.html, app.js, style.css)
+ * to phones, over HTTP or HTTPS. Uses the HTTP server that comes with Java.
+ */
 public class WebPageServer {
 
+    /** Starts serving the files of folder on port. ssl == null means plain HTTP. */
     public static HttpServer start(int port, Path folder, SSLContext ssl) throws IOException {
         Path root = folder.toAbsolutePath().normalize();
 
@@ -35,6 +40,10 @@ public class WebPageServer {
         return server;
     }
 
+    /**
+     * Answers one request. "/" means index.html. A path outside the folder
+     * (for example /../chat.db) or a missing file gets 404, so only the page files can be downloaded.
+     */
     private static void serve(HttpExchange exchange, Path root) throws IOException {
         String path = exchange.getRequestURI().getPath();
         if (path.equals("/")) path = "/index.html";
@@ -53,6 +62,7 @@ public class WebPageServer {
         try (OutputStream out = exchange.getResponseBody()) { out.write(body); }
     }
 
+    /** Tells the browser what kind of file it gets, so it runs or shows it correctly. */
     private static String contentType(Path file) {
         String name = file.getFileName().toString();
         if (name.endsWith(".html")) return "text/html; charset=utf-8";

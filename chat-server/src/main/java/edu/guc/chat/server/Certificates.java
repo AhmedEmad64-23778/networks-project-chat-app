@@ -14,10 +14,19 @@ import java.util.List;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 
+/**
+ * Part 9: the HTTPS certificate.
+ * Creates a self-signed certificate the first time (chat-keystore.p12, ignored by Git) with
+ * keytool, which comes with Java, and loads it as an SSLContext for the page server (HTTPS)
+ * and the chat server (wss). Browsers show a warning once, because nobody signed it.
+ */
 public class Certificates {
+    /** File that holds the private key and the certificate. */
     public static final String KEYSTORE_FILE = "chat-keystore.p12";
+    /** Password of that file. Fine for a self-signed local demo certificate. */
     public static final String PASSWORD = "chatserver";
 
+    /** Loads the certificate (creating it first if needed) and returns the HTTPS/TLS settings. */
     public static SSLContext load() throws Exception {
         File file = new File(KEYSTORE_FILE);
         if (!file.exists()) create(file);
@@ -35,6 +44,10 @@ public class Certificates {
         return ssl;
     }
 
+    /**
+     * Runs keytool to make a 2048-bit RSA key and a certificate valid for one year,
+     * for localhost and every IPv4 address of this laptop, so phones can use the laptop's IP.
+     */
     private static void create(File file) throws Exception {
         String keytool = Paths.get(System.getProperty("java.home"), "bin", "keytool").toString();
 

@@ -19,19 +19,36 @@ import com.google.gson.JsonParser;
 
 import edu.guc.chat.server.WebChatServer;
 
+/**
+ * Part 8: load test for the WebSocket server.
+ * Starts many simulated users that log in and send messages to each other at the same time,
+ * then prints how many messages were acked and delivered, the throughput, and the average,
+ * median, p95 and max ack and delivery times, plus one CSV line per run.
+ *
+ * Usage: LoadTest <users> <messages each> <gap ms> [host]
+ * Example: LoadTest 50 20 100 = 50 users, 20 messages each, one every 100 ms.
+ * The server must run in plain mode (ws), for example: WebChatServer loadtest.db
+ */
 public class LoadTest {
 
+    /** Password of every simulated account (load-0, load-1, ...). */
     static final String PASSWORD = "load1234";
 
+    /**
+     * One simulated phone. User i sends to user i+1 (the last one to user 0), so every user
+     * sends and receives. It times each message: send -> server ack, and sender -> arrival.
+     */
     static class LoadUser extends WebSocketClient {
         final String name;
         final String partner;
 
+        /** Message id -> time it was sent, to time the server's ack. */
         final Map<String, Long> sentAt = new ConcurrentHashMap<>();
         final List<Long> ackTimes = Collections.synchronizedList(new ArrayList<>());
         final List<Long> deliveryTimes = Collections.synchronizedList(new ArrayList<>());
         final AtomicInteger errors = new AtomicInteger();
 
+        // Login state: the id of the register/login request, the result, and a latch to wait for the answer.
         private volatile String authId;
         private volatile boolean loggedIn = false;
         private volatile CountDownLatch authAnswer;
@@ -46,6 +63,10 @@ public class LoadTest {
         public void onOpen(ServerHandshake handshake) { }
 
         @Override
+        /**
+         * Handles everything the server sends: login answers, acks (ack time),
+         * messages from the neighbour (delivery time, then an ack back like a real phone) and errors.
+         */
         public void onMessage(String text) {
             long now = System.currentTimeMillis();
             JsonObject m = JsonParser.parseString(text).getAsJsonObject();
@@ -83,6 +104,7 @@ public class LoadTest {
             errors.incrementAndGet();
         }
 
+        /** Tries register first, then login (the account may exist from an earlier run). Waits up to 10 s for each. */
         boolean logIn() throws InterruptedException {
             for (String type : new String[] {"register", "login"}) {
                 authId = UUID.randomUUID().toString();
@@ -100,6 +122,7 @@ public class LoadTest {
             return false;
         }
 
+        /** Sends count messages to the partner, one every gapMs ms, noting the send time of each. */
         void sendMessages(int count, long gapMs) throws InterruptedException {
             for (int i = 0; i < count; i++) {
                 String id = UUID.randomUUID().toString();
@@ -118,6 +141,10 @@ public class LoadTest {
         }
     }
 
+    /**
+     * Logs all users in (not timed), then starts one thread per user so everyone sends at
+     * the same time, waits up to 10 s for the last acks and deliveries, and prints the results.
+     */
     public static void main(String[] args) throws Exception {
         int users = args.length > 0 ? Integer.parseInt(args[0]) : 50;
         int perUser = args.length > 1 ? Integer.parseInt(args[1]) : 20;
@@ -188,18 +215,21 @@ public class LoadTest {
         for (LoadUser u : all) u.closeBlocking();
     }
 
+    /** Acks (true) or deliveries (false) received so far by all users. */
     private static int count(List<LoadUser> all, boolean acks) {
         int total = 0;
         for (LoadUser u : all) total += acks ? u.ackTimes.size() : u.deliveryTimes.size();
         return total;
     }
 
+    /** "avg | median | p95 | max" for a list of times. */
     private static String stats(List<Long> times) {
         if (times.isEmpty()) return "none";
         return "avg " + avg(times) + " | median " + percentile(times, 50) + " | p95 " + percentile(times, 95)
                 + " | max " + Collections.max(times);
     }
 
+    /** Average of the times. */
     private static long avg(List<Long> times) {
         if (times.isEmpty()) return 0;
         long sum = 0;
@@ -207,6 +237,7 @@ public class LoadTest {
         return sum / times.size();
     }
 
+    /** The time that p% of the messages were at or below (p = 50 gives the median). */
     private static long percentile(List<Long> times, int p) {
         if (times.isEmpty()) return 0;
         List<Long> sorted = new ArrayList<>(times);
