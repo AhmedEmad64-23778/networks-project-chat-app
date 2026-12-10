@@ -373,11 +373,27 @@ function setStatus(state) {
 }
 
 // --- Sending ---
+// The message box is a textarea, so a message can have several lines.
+// It grows with the text (up to the max-height in style.css).
+function growInput() {
+  msgInput.style.height = 'auto';
+  msgInput.style.height = msgInput.scrollHeight + 'px';
+}
+msgInput.addEventListener('input', growInput);
+// On a computer, Enter sends and Shift+Enter makes a new line.
+// On a phone, Enter makes a new line and the send button sends.
+msgInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches) {
+    e.preventDefault();
+    $('sendForm').requestSubmit();
+  }
+});
 $('sendForm').onsubmit = async (e) => {
   e.preventDefault(); // stop the form from reloading the page
-  const text = msgInput.value.trim();
-  if (!text) return;
+  const text = msgInput.value;   // sent exactly as typed (new lines, spaces, \n, quotes...)
+  if (!text.trim()) return;      // but never an empty message
   msgInput.value = '';
+  growInput();
   const msg = { type: 'msg', id: newId(), from: ME, to: currentChat, ts: Date.now(), body: text };
 
   // On screen we keep the readable text...
