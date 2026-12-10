@@ -10,13 +10,20 @@ import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+/**
+ * One connected TCP client (Parts 3 to 5). Runs on its own thread:
+ * reads the client's lines, broadcasts them, and cleans up exactly once when the
+ * client leaves, disconnects suddenly or stops sending heartbeats.
+ */
 public class ClientHandler implements Runnable {
 
     private final Socket socket;
     private final String name;
 
+    /** Set in run(); volatile so other threads calling send() see it. */
     private volatile PrintWriter out;
 
+    /** Makes sure close() does its work only once, even if two threads call it. */
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     public ClientHandler(Socket socket, String name) {
@@ -25,6 +32,10 @@ public class ClientHandler implements Runnable {
     }
 
     @Override
+    /**
+     * Reads lines until the client leaves. A read that waits longer than
+     * CLIENT_TIMEOUT_MS throws SocketTimeoutException: the client is treated as dead.
+     */
     public void run() {
         System.out.println(name + " connected from " + socket.getInetAddress());
 
@@ -67,6 +78,10 @@ public class ClientHandler implements Runnable {
         
     }
 
+    /**
+     * Sends one line to this client. If the line cannot be written,
+     * the connection is broken, so the client is closed.
+     */
     public void send(String message) {
         PrintWriter writer = out;
         
@@ -82,6 +97,10 @@ public class ClientHandler implements Runnable {
         
     }
 
+    /**
+     * Removes the client, tells the others, and closes the socket.
+     * compareAndSet lets only the first caller do this.
+     */
     public void close() {
         if (!closed.compareAndSet(false, true)) {
             return;

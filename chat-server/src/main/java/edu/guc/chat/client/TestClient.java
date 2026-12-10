@@ -12,6 +12,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import edu.guc.chat.server.ChatServer;
 
+/**
+ * Console client for the TCP server (Parts 1 to 5).
+ * Type a line to send it to everyone; "bye" leaves; "/freeze" stops the heartbeat
+ * to test that the server drops silent clients after 30 seconds.
+ */
 public class TestClient {
 
     public static void main(String[] args) {
@@ -25,6 +30,7 @@ public class TestClient {
              Scanner keyboard = new Scanner(System.in)) {
 
             
+            // Listener thread: prints everything the server sends while main reads the keyboard.
             Thread listener = new Thread(() -> {
                 try {
                 	
@@ -41,6 +47,7 @@ public class TestClient {
             
             listener.setDaemon(true);   
             listener.start();
+            // Heartbeat thread: sends /ping every 10 seconds until /freeze.
             AtomicBoolean heartbeatOn = new AtomicBoolean(true);
             Thread heartbeat = new Thread(() -> {
                 try {
