@@ -21,7 +21,7 @@ CSEN 503 networks project: local Wi-Fi chat app
 
 **Known limits**
 - No rate limiting on login attempts.
-- Passwords travel over plain `ws://` on the Wi-Fi (no TLS), so someone on the same network could read them.
+- Passwords are only protected on the Wi-Fi when the server runs in HTTPS mode (`chat.db https`): the page then comes over HTTPS and the chat uses `wss://` (TLS). Without that argument the server uses plain `ws://`, and someone on the same network could read passwords.
 - Durability tradeoff of WAL with `synchronous=NORMAL`: if the server process crashes or is killed, no acked message is lost (tested by the restart check below). If the whole laptop loses power or the operating system crashes, the last few acked messages could be lost.
 - SQLite has a single writer and all writes go through one synchronized connection. The ceiling is above 500 messages/s on our laptop, but it exists.
 - The database is now three files (`chat.db`, `-wal`, `-shm`). Copying only `chat.db` while the server runs can miss recent messages.
