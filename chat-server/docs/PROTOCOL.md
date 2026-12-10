@@ -68,6 +68,7 @@ M|x|judy|sara|1733600000000|||a\pb\\n
 - **Hello or login first:** before hello (or a successful register/login), a msg, ack or history gets an error. `from` must match that name.
 - **Accounts:** register or login that works counts as hello. A name that has an account can't be taken with a plain hello: the server answers `log in first`.
 - **Ack:** the server acks every msg after saving it, even a duplicate. The sender resends until it is acked.
+- **Receiver acks reach the sender:** the server passes a receiver ack on to the original sender (`to`) if that user is online, so the sender knows the message arrived. A receiver ack with `"body":"read"` means the receiver has seen the message (the chat was open on their screen).
 - **Dedup:** a msg with an id already received is acked but not delivered again.
 - **No echo:** a msg is not sent back to its sender, unless from = to (latency test).
 - **Errors:** a bad frame gets an error and the connection stays open.

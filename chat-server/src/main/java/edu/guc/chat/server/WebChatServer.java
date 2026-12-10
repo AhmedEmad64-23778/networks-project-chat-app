@@ -287,7 +287,10 @@ public class WebChatServer extends WebSocketServer {
         }
 
         
-        /** A recipient confirmed a message: mark it delivered and record how long it took. */
+        /**
+     * A recipient confirmed a message: mark it delivered, record how long it took, and pass the
+     * ack on to the sender (their ticks). An ack with body "read" means the recipient saw it.
+     */
         public void onReceiverAck(Message ack) {
             try {
                 store.markDelivered(ack.ackId(), ack.from());
@@ -297,6 +300,11 @@ public class WebChatServer extends WebSocketServer {
 
             Long sent = sentAt.remove(ack.from() + "|" + ack.ackId());
             if (sent != null) metrics.messageDelivered(System.currentTimeMillis() - sent);
+
+            // Pass the ack on to the message's sender, so their phone can show ✓✓ (received)
+            // or, when the body is "read", that the message was seen. Only if the sender is online.
+            Connection sender = online.get(ack.to());
+            if (sender != null && !ack.to().equals(ack.from())) sender.protocol.send(ack);
         }
 
         
