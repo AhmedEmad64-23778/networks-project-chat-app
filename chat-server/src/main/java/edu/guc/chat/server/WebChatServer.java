@@ -51,8 +51,11 @@ import java.util.concurrent.TimeUnit;
 public class WebChatServer extends WebSocketServer {
     /** Port of the WebSocket chat server. */
     public static final int WS_PORT = 8080;
-    /** The library pings every phone; one silent this long is disconnected (heartbeat). */
-    public static final int CONNECTION_LOST_TIMEOUT_S = 30;
+    /**
+     * Heartbeat: the library pings every phone every 3 s and drops one that has not answered
+     * for about 1.5 times this value (so a phone in airplane mode leaves the online count in 5-8 s).
+     */
+    public static final int CONNECTION_LOST_TIMEOUT_S = 3;
     /** How long message ids are remembered to catch duplicates. */
     public static final long DEDUP_KEEP_MS = 10 * 60 * 1000;
     /** How often the metrics line is printed. */

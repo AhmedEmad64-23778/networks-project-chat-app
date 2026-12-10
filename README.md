@@ -29,7 +29,7 @@ Without the word `https`, the server runs in plain mode (`http` page and `ws` ch
 - `WebChatServer` accepts phones over WebSocket on port 8080. Every frame goes to Role 2's `ProtocolHandler`; the server answers its callbacks: who is online, register and login, save and route messages, acks, history.
 - Routing: a message goes to one user, to a group (everyone except the sender), or back to the sender (latency test, not saved).
 - Reliability: a message is saved in the database before the sender gets its ack. A user who was offline gets every message they have not acked yet at the next login.
-- Dead connections: the WebSocket library pings every phone and drops one that is silent for 30 seconds.
+- Dead connections: the WebSocket library pings every phone every 3 seconds and drops one that stops answering (a phone in airplane mode leaves the online count within about 5-8 seconds).
 - Live metrics (Part 7): every 5 seconds the console shows users online, messages received (and per second), delivered, waiting, and the average delivery time.
 - HTTPS (Part 9): `WebPageServer` sends Role 3's page on port 8443, and `Certificates` creates and loads the certificate, so in `https` mode the page uses HTTPS and the chat uses `wss://`. Browsers only allow the encryption code (Web Crypto) on HTTPS pages.
 - The first server, `ChatServer` (plain TCP on port 5000, Parts 1 to 5), is kept as the starting point: threads, broadcast, heartbeat and clean disconnects.
